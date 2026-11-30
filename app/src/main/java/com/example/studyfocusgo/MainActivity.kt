@@ -1375,6 +1375,19 @@ fun SubjectTaskManager(
 
     var showEditSubjectDialog by remember { mutableStateOf(false) }
     var showDeleteSubjectDialog by remember { mutableStateOf(false) }
+    var taskBeingEdited by remember { mutableStateOf<Int?>(null) }
+    var taskBeingDeleted by remember { mutableStateOf<Int?>(null) }
+
+    var editingTaskTitle by remember { mutableStateOf("") }
+    var editingTaskSubject by remember { mutableStateOf("") }
+    var editingTaskPriority by remember { mutableStateOf("Medium") }
+    var editingTaskDuration by remember { mutableStateOf("30") }
+
+    var showEditTaskDialog by remember { mutableStateOf(false) }
+    var showDeleteTaskDialog by remember { mutableStateOf(false) }
+
+    var editTaskSubjectMenuExpanded by remember { mutableStateOf(false) }
+    var editTaskPriorityMenuExpanded by remember { mutableStateOf(false) }
     var taskTitle by remember { mutableStateOf("") }
     var taskDeadline by remember { mutableStateOf("") }
     var taskDuration by remember { mutableStateOf("30") }
@@ -1542,6 +1555,50 @@ fun SubjectTaskManager(
                                 fontSize = 12.sp
                             )
                         }
+                        var taskMenuExpanded by remember(index) {
+                            mutableStateOf(false)
+                        }
+
+                        Box {
+                            TextButton(
+                                onClick = { taskMenuExpanded = true }
+                            ) {
+                                Text(
+                                    text = "⋮",
+                                    color = palette.primary,
+                                    fontSize = 22.sp
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = taskMenuExpanded,
+                                onDismissRequest = { taskMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Edit task") },
+                                    onClick = {
+                                        taskMenuExpanded = false
+
+                                        taskBeingEdited = index
+                                        editingTaskTitle = task.title
+                                        editingTaskSubject = task.subject
+                                        editingTaskPriority = task.priority
+                                        editingTaskDuration = task.durationMinutes.toString()
+
+                                        showEditTaskDialog = true
+                                    }
+                                )
+
+                                DropdownMenuItem(
+                                    text = { Text("Delete task") },
+                                    onClick = {
+                                        taskMenuExpanded = false
+                                        taskBeingDeleted = index
+                                        showDeleteTaskDialog = true
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1694,6 +1751,177 @@ fun SubjectTaskManager(
                         onClick = {
                             showDeleteSubjectDialog = false
                             subjectBeingDeleted = null
+                        }
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+
+        if (showEditTaskDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    showEditTaskDialog = false
+                    taskBeingEdited = null
+                },
+                title = { Text("Edit Task") },
+                text = {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = editingTaskTitle,
+                            onValueChange = { editingTaskTitle = it },
+                            label = { Text("Task title") },
+                            singleLine = true
+                        )
+
+                        OutlinedTextField(
+                            value = editingTaskDuration,
+                            onValueChange = { editingTaskDuration = it },
+                            label = { Text("Duration (minutes)") },
+                            singleLine = true
+                        )
+
+                        Box {
+                            OutlinedButton(
+                                onClick = {
+                                    editTaskSubjectMenuExpanded = true
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Subject: $editingTaskSubject")
+                            }
+
+                            DropdownMenu(
+                                expanded = editTaskSubjectMenuExpanded,
+                                onDismissRequest = {
+                                    editTaskSubjectMenuExpanded = false
+                                }
+                            ) {
+                                subjects.forEach { subject ->
+                                    DropdownMenuItem(
+                                        text = { Text(subject.name) },
+                                        onClick = {
+                                            editingTaskSubject = subject.name
+                                            editTaskSubjectMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Box {
+                            OutlinedButton(
+                                onClick = {
+                                    editTaskPriorityMenuExpanded = true
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Priority: $editingTaskPriority")
+                            }
+
+                            DropdownMenu(
+                                expanded = editTaskPriorityMenuExpanded,
+                                onDismissRequest = {
+                                    editTaskPriorityMenuExpanded = false
+                                }
+                            ) {
+                                listOf("Low", "Medium", "High").forEach { priority ->
+                                    DropdownMenuItem(
+                                        text = { Text(priority) },
+                                        onClick = {
+                                            editingTaskPriority = priority
+                                            editTaskPriorityMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val index = taskBeingEdited
+                            val duration = editingTaskDuration.toIntOrNull()
+
+                            if (
+                                index != null &&
+                                index in tasks.indices &&
+                                editingTaskTitle.isNotBlank() &&
+                                duration != null &&
+                                duration > 0 &&
+                                subjects.any {
+                                    it.name == editingTaskSubject
+                                }
+                            ) {
+                                val oldTask = tasks[index]
+
+                                tasks[index] = oldTask.copy(
+                                    title = editingTaskTitle.trim(),
+                                    subject = editingTaskSubject,
+                                    priority = editingTaskPriority,
+                                    durationMinutes = duration
+                                )
+
+                                showEditTaskDialog = false
+                                taskBeingEdited = null
+                            }
+                        }
+                    ) {
+                        Text("Save Changes")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showEditTaskDialog = false
+                            taskBeingEdited = null
+                        }
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+
+        if (showDeleteTaskDialog) {
+            val index = taskBeingDeleted
+            val task = index?.let { tasks.getOrNull(it) }
+
+            AlertDialog(
+                onDismissRequest = {
+                    showDeleteTaskDialog = false
+                    taskBeingDeleted = null
+                },
+                title = { Text("Delete Task?") },
+                text = {
+                    Text(
+                        "Are you sure you want to delete \"${task?.title}\"? " +
+                                "This action cannot be undone."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            if (index != null && index in tasks.indices) {
+                                tasks.removeAt(index)
+                            }
+
+                            showDeleteTaskDialog = false
+                            taskBeingDeleted = null
+                        }
+                    ) {
+                        Text("Delete")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showDeleteTaskDialog = false
+                            taskBeingDeleted = null
                         }
                     ) {
                         Text("Cancel")
