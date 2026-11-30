@@ -1368,6 +1368,13 @@ fun SubjectTaskManager(
     var showSubjectDialog by remember { mutableStateOf(false) }
     var showTaskDialog by remember { mutableStateOf(false) }
     var subjectName by remember { mutableStateOf("") }
+    var subjectBeingEdited by remember { mutableStateOf<StudySubject?>(null) }
+    var subjectBeingDeleted by remember { mutableStateOf<StudySubject?>(null) }
+
+    var editingSubjectName by remember { mutableStateOf("") }
+
+    var showEditSubjectDialog by remember { mutableStateOf(false) }
+    var showDeleteSubjectDialog by remember { mutableStateOf(false) }
     var taskTitle by remember { mutableStateOf("") }
     var taskDeadline by remember { mutableStateOf("") }
     var taskDuration by remember { mutableStateOf("30") }
@@ -1400,6 +1407,10 @@ fun SubjectTaskManager(
         }
 
         subjects.forEach { subject ->
+            var menuExpanded by remember(subject.name) {
+                mutableStateOf(false)
+            }
+
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -1415,20 +1426,58 @@ fun SubjectTaskManager(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = subject.name,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.text
-                    )
-                    Text(
-                        text = "${tasks.count { it.subject == subject.name }} tasks",
-                        color = palette.muted,
-                        fontSize = 13.sp
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = subject.name,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.text
+                        )
+
+                        Text(
+                            text = "${tasks.count { it.subject == subject.name }} tasks",
+                            color = palette.muted,
+                            fontSize = 13.sp
+                        )
+                    }
+
+                    Box {
+                        TextButton(
+                            onClick = { menuExpanded = true }
+                        ) {
+                            Text(
+                                text = "⋮",
+                                color = palette.primary,
+                                fontSize = 22.sp
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Edit subject") },
+                                onClick = {
+                                    menuExpanded = false
+                                    subjectBeingEdited = subject
+                                    editingSubjectName = subject.name
+                                    showEditSubjectDialog = true
+                                }
+                            )
+
+                            DropdownMenuItem(
+                                text = { Text("Delete subject") },
+                                onClick = {
+                                    menuExpanded = false
+                                    subjectBeingDeleted = subject
+                                    showDeleteSubjectDialog = true
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
-
         Spacer(modifier = Modifier.height(8.dp))
 
         Row(
@@ -1535,6 +1584,123 @@ fun SubjectTaskManager(
             Spacer(modifier = Modifier.height(8.dp))
         }
 
+        if (showEditSubjectDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    showEditSubjectDialog = false
+                    subjectBeingEdited = null
+                },
+                title = { Text("Edit Subject") },
+                text = {
+                    OutlinedTextField(
+                        value = editingSubjectName,
+                        onValueChange = { editingSubjectName = it },
+                        label = { Text("Subject name") },
+                        singleLine = true
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val oldName = subjectBeingEdited?.name
+                            val newName = editingSubjectName.trim()
+
+                            if (
+                                oldName != null &&
+                                newName.isNotEmpty() &&
+                                subjects.none {
+                                    it.name.equals(newName, ignoreCase = true) &&
+                                            !it.name.equals(oldName, ignoreCase = true)
+                                }
+                            ) {
+                                val subjectIndex =
+                                    subjects.indexOfFirst { it.name == oldName }
+
+                                if (subjectIndex >= 0) {
+                                    subjects[subjectIndex] = StudySubject(newName)
+
+                                    tasks.indices.forEach { index ->
+                                        if (tasks[index].subject == oldName) {
+                                            tasks[index] =
+                                                tasks[index].copy(subject = newName)
+                                        }
+                                    }
+
+                                    if (selectedSubject == oldName) {
+                                        selectedSubject = newName
+                                    }
+                                }
+
+                                showEditSubjectDialog = false
+                                subjectBeingEdited = null
+                            }
+                        }
+                    ) {
+                        Text("Save")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showEditSubjectDialog = false
+                            subjectBeingEdited = null
+                        }
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+
+        if (showDeleteSubjectDialog) {
+            val subject = subjectBeingDeleted
+            val taskCount = tasks.count { it.subject == subject?.name }
+
+            AlertDialog(
+                onDismissRequest = {
+                    showDeleteSubjectDialog = false
+                    subjectBeingDeleted = null
+                },
+                title = { Text("Delete Subject?") },
+                text = {
+                    Text(
+                        "Are you sure you want to delete ${subject?.name}? " +
+                                "This will also delete all of its associated tasks. " +
+                                "This action cannot be undone."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            if (subject != null) {
+                                tasks.removeAll { it.subject == subject.name }
+                                subjects.remove(subject)
+
+                                if (selectedSubject == subject.name) {
+                                    selectedSubject =
+                                        subjects.firstOrNull()?.name.orEmpty()
+                                }
+                            }
+
+                            showDeleteSubjectDialog = false
+                            subjectBeingDeleted = null
+                        }
+                    ) {
+                        Text("Delete")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showDeleteSubjectDialog = false
+                            subjectBeingDeleted = null
+                        }
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
 
         if (showSubjectDialog) {
             AlertDialog(
