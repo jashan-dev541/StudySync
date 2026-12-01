@@ -35,8 +35,11 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-
+import java.util.UUID
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 enum class StudyTheme {
     ROSE_BLOOM,
     SAGE_CALM,
@@ -96,8 +99,31 @@ data class ManagedTask(
     val subject: String,
     val priority: String,
     val completed: Boolean = false,
-    val durationMinutes: Int = 30
+    val durationMinutes: Int = 30,
+    val id: String = UUID.randomUUID().toString()
 )
+
+fun ManagedTask.toEntity(): TaskEntity {
+    return TaskEntity(
+        id = id,
+        title = title,
+        subject = subject,
+        priority = priority,
+        completed = completed,
+        durationMinutes = durationMinutes
+    )
+}
+
+fun TaskEntity.toManagedTask(): ManagedTask {
+    return ManagedTask(
+        id = id,
+        title = title,
+        subject = subject,
+        priority = priority,
+        completed = completed,
+        durationMinutes = durationMinutes
+    )
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -115,6 +141,17 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun StudySyncDashboard() {
+    val context = LocalContext.current
+
+    val database = remember {
+        StudyDatabase.getDatabase(context)
+    }
+
+    val dao = remember {
+        database.studyDao()
+    }
+
+    val scope = rememberCoroutineScope()
     var selectedTheme by remember {
         mutableStateOf(StudyTheme.ROSE_BLOOM)
     }
@@ -138,15 +175,50 @@ fun StudySyncDashboard() {
     }
 
     val subjects = remember {
-        mutableStateListOf(
-            StudySubject("Mathematics"),
-            StudySubject("Science"),
-            StudySubject("Programming")
-        )
+        mutableStateListOf<StudySubject>()
     }
 
     val tasks = remember {
         mutableStateListOf<ManagedTask>()
+    }
+
+    var dataLoaded by remember {
+        mutableStateOf(false)
+    }
+
+    LaunchedEffect(Unit) {
+
+        val savedSubjects = dao.getAllSubjects()
+        val savedTasks = dao.getAllTasks()
+
+        if (savedSubjects.isEmpty()) {
+
+            val defaultSubjects = listOf(
+                StudySubject("Mathematics"),
+                StudySubject("Science"),
+                StudySubject("Programming")
+            )
+
+            defaultSubjects.forEach { subject ->
+                dao.insertSubject(
+                    SubjectEntity(subject.name)
+                )
+            }
+
+            subjects.addAll(defaultSubjects)
+
+        } else {
+
+            subjects.addAll(
+                savedSubjects.map { StudySubject(it.name) }
+            )
+        }
+
+        tasks.addAll(
+            savedTasks.map { it.toManagedTask() }
+        )
+
+        dataLoaded = true
     }
 
     var availableHours by remember {
@@ -155,6 +227,16 @@ fun StudySyncDashboard() {
 
     var generatedSchedule by remember {
         mutableStateOf<List<ScheduleItem>>(emptyList())
+    }
+
+    if (!dataLoaded) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator()
+        }
+        return
     }
 
     Scaffold(
@@ -576,6 +658,8 @@ fun StudySyncDashboard() {
 
                                 SubjectTaskManager(
                                     palette = palette,
+                                    dao = dao,
+                                    scope = scope,
                                     subjects = subjects,
                                     tasks = tasks,
                                     availableHours = availableHours,
@@ -1354,6 +1438,8 @@ fun generateStudySchedule(
 @Composable
 fun SubjectTaskManager(
     palette: ThemePalette,
+    dao: StudyDao,
+    scope: CoroutineScope,
     subjects: SnapshotStateList<StudySubject>,
     tasks: SnapshotStateList<ManagedTask>,
     availableHours: Int,
@@ -1536,7 +1622,12 @@ fun SubjectTaskManager(
                         Checkbox(
                             checked = task.completed,
                             onCheckedChange = { checked ->
-                                tasks[index] = task.copy(completed = checked)
+                                val updatedTask = task.copy(completed = checked)
+                                tasks[index] = updatedTask
+
+                                scope.launch {
+                                    dao.updateTask(updatedTask.toEntity())
+                                }
                             },
                             colors = CheckboxDefaults.colors(
                                 checkedColor = palette.primary
@@ -1683,6 +1774,11 @@ fun SubjectTaskManager(
                                         }
                                     }
 
+                                    scope.launch {
+                                        dao.renameSubject(oldName, newName)
+                                        dao.renameTasksSubject(oldName, newName)
+                                    }
+
                                     if (selectedSubject == oldName) {
                                         selectedSubject = newName
                                     }
@@ -1732,6 +1828,11 @@ fun SubjectTaskManager(
                             if (subject != null) {
                                 tasks.removeAll { it.subject == subject.name }
                                 subjects.remove(subject)
+
+                                scope.launch{
+                                    dao.deleteTasksForSubject(subject.name)
+                                    dao.deleteSubject(subject.name)
+                                }
 
                                 if (selectedSubject == subject.name) {
                                     selectedSubject =
@@ -1859,12 +1960,18 @@ fun SubjectTaskManager(
                             ) {
                                 val oldTask = tasks[index]
 
-                                tasks[index] = oldTask.copy(
+                                val updatedTask = oldTask.copy(
                                     title = editingTaskTitle.trim(),
                                     subject = editingTaskSubject,
                                     priority = editingTaskPriority,
                                     durationMinutes = duration
                                 )
+
+                                tasks[index] = updatedTask
+
+                                scope.launch {
+                                    dao.updateTask(updatedTask.toEntity())
+                                }
 
                                 showEditTaskDialog = false
                                 taskBeingEdited = null
@@ -1907,7 +2014,13 @@ fun SubjectTaskManager(
                     TextButton(
                         onClick = {
                             if (index != null && index in tasks.indices) {
+                                val deletedTask = tasks[index]
+
                                 tasks.removeAt(index)
+
+                                scope.launch {
+                                    dao.deleteTask(deletedTask.id)
+                                }
                             }
 
                             showDeleteTaskDialog = false
@@ -1950,7 +2063,16 @@ fun SubjectTaskManager(
                                 name.isNotEmpty() &&
                                 subjects.none { it.name.equals(name, ignoreCase = true) }
                             ) {
-                                subjects.add(StudySubject(name))
+                                val newSubject = StudySubject(name)
+
+                                subjects.add(newSubject)
+
+                                scope.launch {
+                                    dao.insertSubject(
+                                        SubjectEntity(newSubject.name)
+                                    )
+                                }
+
                                 subjectName = ""
                                 showSubjectDialog = false
                             }
@@ -2050,14 +2172,18 @@ fun SubjectTaskManager(
                                     ?.name
                                     ?: subjects.first().name
 
-                                tasks.add(
-                                    ManagedTask(
-                                        title = taskTitle.trim(),
-                                        subject = taskSubject,
-                                        priority = selectedPriority,
-                                        durationMinutes = duration
-                                    )
+                                val newTask = ManagedTask(
+                                    title = taskTitle.trim(),
+                                    subject = taskSubject,
+                                    priority = selectedPriority,
+                                    durationMinutes = duration
                                 )
+
+                                tasks.add(newTask)
+
+                                scope.launch {
+                                    dao.insertTask(newTask.toEntity())
+                                }
 
                                 taskTitle = ""
                                 taskDuration = "30"
